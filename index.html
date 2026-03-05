@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>体重记录 APP</title>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; max-width: 800px; margin: auto; background-color: #f7f9fc; }
+        .card { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        input { width: 100%; padding: 10px; margin: 10px 0; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box; }
+        button { width: 100%; padding: 12px; background-color: #007BFF; color: white; border: none; border-radius: 5px; cursor: pointer; font-size: 16px; margin-top: 10px; }
+        button:hover { background-color: #0056b3; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; background: white; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: center; font-size: 14px; }
+        th { background-color: #007BFF; color: white; }
+        .today-row { color: blue; }
+        .legend {
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            margin: 10px 0;
+            font-size: 14px;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .color-box {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 3px;
+        }
+        .color-box.green { background-color: green; }
+        .color-box.red { background-color: red; }
+        .editable-cell {
+            cursor: pointer;
+        }
+        .editable-cell:hover {
+            background-color: #f0f0f0;
+        }
+        .export-btn {
+            background-color: #28a745;
+            margin-top: 15px;
+        }
+        .export-btn:hover {
+            background-color: #218838;
+        }
+        .button-container {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+
+    <h2 style="text-align: center; color: #333;">📉 体重追踪</h2>
+
+    <!-- 输入卡片 -->
+    <div class="card">
+        <label>时间 (自动获取):</label>
+        <input type="text" id="dateInput" readonly>
+        
+        <label>早上体重 (kg):</label>
+        <input type="number" step="0.1" id="morningInput" placeholder="例如: 65.5">
+        
+        <label>晚上体重 (kg):</label>
+        <input type="number" step="0.1" id="eveningInput" placeholder="例如: 65.0">
+        
+        <button onclick="saveData()">保存今日记录</button>
+    </div>
+
+    <!-- 颜色说明 -->
+    <div class="legend">
+        <div class="legend-item">
+            <span class="color-box green"></span>
+            <span>体重增加</span>
+        </div>
+        <div class="legend-item">
+            <span class="color-box red"></span>
+            <span>体重降低</span>
+        </div>
+    </div>
+
+    <!-- 每周变化卡片 -->
+    <div class="card">
+        <h3 style="margin-top: 0; text-align: center;">📆 每周变化</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>周次</th>
+                    <th>日期范围</th>
+                    <th>变化 (kg)</th>
+                </tr>
+            </thead>
+            <tbody id="weeklyTable"></tbody>
+        </table>
+    </div>
+
+    <!-- 每月变化卡片 -->
+    <div class="card">
+        <h3 style="margin-top: 0; text-align: center;">📅 每月变化</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>月份</th>
+                    <th>变化 (kg)</th>
+                </tr>
+            </thead>
+            <tbody id="monthlyTable"></tbody>
+        </table>
+    </div>
+
+    <!-- 每日记录卡片（含导出按钮） -->
+    <div class="card">
+        <h3 style="margin-top: 0; text-align: center;">📋 每日记录</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>时间</th>
+                    <th>早上 (kg)</th>
+                    <th>晚上 (kg)</th>
+                    <th>早晚差值 (kg)</th>
+                    <th>较昨日早上 (kg)</th>
+                </tr>
+            </thead>
+            <tbody id="recordTable"></tbody>
+        </table>
+        <p style="font-size: 12px; color: #666; text-align: center; margin-top: 5px;">双击早上或晚上体重可修改</p>
+        <button class="export-btn" onclick="exportData()">📥 导出每日数据</button>
+    </div>
+
+    <script>
+        // ---------- 初始化 ----------
+        const today = new Date();
+        const year = today.getFullYear();
+        const month = today.getMonth() + 1;
+        const day = today.getDate();
+        const dateString = `${year}/${month}/${day}`; // 存储用纯日期
+        
+        const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+        const weekday = weekdays[today.getDay()];
+        document.getElementById('dateInput').value = `${dateString} ${weekday}`;
+
+        // 加载历史数据
+        let records = JSON.parse(localStorage.getItem('weightRecords')) || [];
+        renderAll();
+
+        // ---------- 保存数据 ----------
+        function saveData() {
+            let m_val = document.getElementById('morningInput').value;
+            let e_val = document.getElementById('eveningInput').value;
+            
+            if (m_val === "" && e_val === "") {
+                alert("请至少输入一个体重数据！");
+                return;
+            }
+
+            // 检查今天是否记录过
+            let index = records.findIndex(r => r.date === dateString);
+            let newRecord = { 
+                date: dateString, 
+                morning: m_val || '-', 
+                evening: e_val || '-', 
+                diff: ""  // 不存储差值
+            };
+            
+            if (index !== -1) {
+                records[index] = newRecord;
+            } else {
+                records.unshift(newRecord);
+            }
+
+            localStorage.setItem('weightRecords', JSON.stringify(records));
+            renderAll();
+            // 清空输入框
+            document.getElementById('morningInput').value = '';
+            document.getElementById('eveningInput').value = '';
+        }
+
+        // ---------- 编辑体重 ----------
+        function editWeight(date, type) {
+            const record = records.find(r => r.date === date);
+            if (!record) return;
+
+            const oldValue = record[type];
+            const promptMsg = type === 'morning' ? '请输入新的早上体重 (kg)' : '请输入新的晚上体重 (kg)';
+            const newValue = prompt(promptMsg, oldValue !== '-' ? oldValue : '');
+            
+            if (newValue === null) return;
+
+            if (newValue.trim() === '') {
+                record[type] = '-';
+            } else {
+                const num = parseFloat(newValue);
+                if (isNaN(num)) {
+                    alert('请输入有效的数字（例如 65.5）');
+                    return;
+                }
+                record[type] = num.toString();
+            }
+
+            localStorage.setItem('weightRecords', JSON.stringify(records));
+            renderAll();
+        }
+
+        // ---------- 导出数据 ----------
+        function exportData() {
+            // 构建表头
+            let csvContent = "日期,早上(kg),晚上(kg),早晚差值(kg),较昨日早上(kg)\n";
+
+            // 构建日期到早上体重的映射（用于较昨日早上计算）
+            const morningMap = new Map();
+            records.forEach(record => {
+                if (record.morning !== '-') {
+                    morningMap.set(record.date, parseFloat(record.morning));
+                }
+            });
+
+            // 按日期降序（与表格一致）
+            records.forEach(record => {
+                const dateParts = record.date.split('/');
+                const y = parseInt(dateParts[0]);
+                const m = parseInt(dateParts[1]) - 1;
+                const d = parseInt(dateParts[2]);
+                const recordDateObj = new Date(y, m, d);
+
+                // 早上
+                const morningVal = record.morning;
+                // 晚上
+                const eveningVal = record.evening;
+
+                // 早晚差值
+                let diffVal = '';
+                const morningNum = parseFloat(record.morning);
+                const eveningNum = parseFloat(record.evening);
+                if (!isNaN(morningNum) && !isNaN(eveningNum) && morningNum > 0 && eveningNum > 0) {
+                    diffVal = (eveningNum - morningNum).toFixed(2);
+                } else {
+                    diffVal = '-';
+                }
+
+                // 较昨日早上
+                let yesterdayDiffVal = '-';
+                if (!isNaN(morningNum) && morningNum > 0) {
+                    const yesterday = new Date(recordDateObj);
+                    yesterday.setDate(recordDateObj.getDate() - 1);
+                    const yesterdayStr = yesterday.getFullYear() + '/' + (yesterday.getMonth() + 1) + '/' + yesterday.getDate();
+                    if (morningMap.has(yesterdayStr)) {
+                        const yesterdayMorning = morningMap.get(yesterdayStr);
+                        const diff = morningNum - yesterdayMorning;
+                        yesterdayDiffVal = diff.toFixed(2);
+                    }
+                }
+
+                const row = [
+                    record.date,
+                    morningVal,
+                    eveningVal,
+                    diffVal,
+                    yesterdayDiffVal
+                ].join(',');
+                csvContent += row + '\n';
+            });
+
+            // 创建下载链接（添加BOM使Excel正确识别UTF-8）
+            const blob = new Blob(["\uFEFF" + csvContent], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            const url = URL.createObjectURL(blob);
+            link.href = url;
+            link.setAttribute('download', '体重记录_' + new Date().toISOString().slice(0,10) + '.csv');
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+        }
+
+        // ---------- 渲染所有表格 ----------
+        function renderAll() {
+            renderDailyTable();
+            renderWeeklyTable();
+            renderMonthlyTable();
+        }
+
+        // 渲染每日记录表格
+        function renderDailyTable() {
+            const tbody = document.getElementById('recordTable');
+            tbody.innerHTML = '';
+
+            // 构建日期 -> 早上体重的映射（用于昨日差值）
+            const morningMap = new Map();
+            records.forEach(record => {
+                if (record.morning !== '-') {
+                    morningMap.set(record.date, parseFloat(record.morning));
+                }
+            });
+
+            records.forEach(record => {
+                // 解析日期
+                const dateParts = record.date.split('/');
+                const y = parseInt(dateParts[0]);
+                const m = parseInt(dateParts[1]) - 1;
+                const d = parseInt(dateParts[2]);
+                const recordDateObj = new Date(y, m, d);
+                const weekday = weekdays[recordDateObj.getDay()];
+                const dateDisplay = record.date + ' ' + weekday;
+
+                // 早上体重显示
+                let morningDisplay = record.morning === '-' ? '-' : record.morning + ' kg';
+                let eveningDisplay = record.evening === '-' ? '-' : record.evening + ' kg';
+                
+                // 早晚差值
+                let diffDisplay = '-';
+                let diffColor = 'black';
+                const morningNum = parseFloat(record.morning);
+                const eveningNum = parseFloat(record.evening);
+                if (!isNaN(morningNum) && !isNaN(eveningNum) && morningNum > 0 && eveningNum > 0) {
+                    const diff = eveningNum - morningNum;
+                    diffDisplay = diff.toFixed(2) + ' kg';
+                    diffColor = diff > 0 ? 'green' : (diff < 0 ? 'red' : 'black');
+                }
+
+                // 较昨日早上差值
+                let yesterdayDiffDisplay = '-';
+                let yesterdayDiffColor = 'black';
+                if (!isNaN(morningNum) && morningNum > 0) {
+                    const yesterday = new Date(recordDateObj);
+                    yesterday.setDate(recordDateObj.getDate() - 1);
+                    const yesterdayStr = yesterday.getFullYear() + '/' + (yesterday.getMonth() + 1) + '/' + yesterday.getDate();
+
+                    if (morningMap.has(yesterdayStr)) {
+                        const yesterdayMorning = morningMap.get(yesterdayStr);
+                        const diff = morningNum - yesterdayMorning;
+                        yesterdayDiffDisplay = diff.toFixed(2) + ' kg';
+                        yesterdayDiffColor = diff > 0 ? 'green' : (diff < 0 ? 'red' : 'black');
+                    }
+                }
+
+                // 今日高亮
+                const isToday = (record.date === dateString);
+                const rowClass = isToday ? 'today-row' : '';
+
+                tbody.innerHTML += `
+                    <tr class="${rowClass}">
+                        <td>${dateDisplay}</td>
+                        <td class="editable-cell" ondblclick="editWeight('${record.date}', 'morning')">${morningDisplay}</td>
+                        <td class="editable-cell" ondblclick="editWeight('${record.date}', 'evening')">${eveningDisplay}</td>
+                        <td style="color: ${diffColor}; font-weight: bold;">${diffDisplay}</td>
+                        <td style="color: ${yesterdayDiffColor}; font-weight: bold;">${yesterdayDiffDisplay}</td>
+                    </tr>
+                `;
+            });
+        }
+
+        // 计算所有周变化（按自然周，周一至周日）
+        function calculateWeeklyChanges() {
+            // 收集所有有早上体重的日期
+            const morningData = [];
+            records.forEach(record => {
+                const morning = parseFloat(record.morning);
+                if (!isNaN(morning) && morning > 0) {
+                    const parts = record.date.split('/');
+                    const date = new Date(parts[0], parts[1]-1, parts[2]);
+                    morningData.push({ date, morning, dateStr: record.date });
+                }
+            });
+
+            // 按日期排序（升序）
+            morningData.sort((a, b) => a.date - b.date);
+            if (morningData.length === 0) return [];
+
+            // 分组：按周（周一至周日）
+            const weekMap = new Map(); // key: 周一的日期字符串 YYYY/MM/DD
+
+            morningData.forEach(item => {
+                const d = new Date(item.date);
+                // 找到本周周一
+                const dayOfWeek = d.getDay(); // 0周日,1周一...6周六
+                // 周一偏移量：如果dayOfWeek=0(周日)，则周一 = 日期 - 6；否则周一 = 日期 - (dayOfWeek-1)
+                const mondayOffset = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+                const monday = new Date(d);
+                monday.setDate(d.getDate() - mondayOffset);
+                const mondayStr = `${monday.getFullYear()}/${monday.getMonth()+1}/${monday.getDate()}`;
+
+                if (!weekMap.has(mondayStr)) {
+                    weekMap.set(mondayStr, { monday: null, sunday: null });
+                }
+                const week = weekMap.get(mondayStr);
+
+                // 判断是否为周一或周日
+                if (d.getDay() === 1) { // 周一
+                    week.monday = item.morning;
+                } else if (d.getDay() === 0) { // 周日
+                    week.sunday = item.morning;
+                }
+            });
+
+            // 转换为数组并计算差值
+            const weeks = [];
+            weekMap.forEach((value, mondayStr) => {
+                if (value.monday !== null && value.sunday !== null) {
+                    const diff = value.sunday - value.monday;
+                    // 计算周日日期用于显示范围
+                    const mondayDate = new Date(mondayStr.split('/')[0], mondayStr.split('/')[1]-1, mondayStr.split('/')[2]);
+                    const sundayDate = new Date(mondayDate);
+                    sundayDate.setDate(mondayDate.getDate() + 6);
+                    const range = `${mondayStr} ~ ${sundayDate.getFullYear()}/${sundayDate.getMonth()+1}/${sundayDate.getDate()}`;
+                    weeks.push({
+                        weekStart: mondayStr,
+                        range: range,
+                        diff: diff,
+                        color: diff > 0 ? 'green' : (diff < 0 ? 'red' : 'black')
+                    });
+                } else {
+                    // 缺少数据，显示占位
+                    weeks.push({
+                        weekStart: mondayStr,
+                        range: mondayStr + ' 周',
+                        diff: null,
+                        color: 'black'
+                    });
+                }
+            });
+
+            // 按周一日期降序（最新的在前）
+            weeks.sort((a, b) => b.weekStart.localeCompare(a.weekStart));
+            return weeks;
+        }
+
+        // 计算所有月变化（自然月，第一天至最后一天）
+        function calculateMonthlyChanges() {
+            // 收集有早上体重的日期
+            const morningData = [];
+            records.forEach(record => {
+                const morning = parseFloat(record.morning);
+                if (!isNaN(morning) && morning > 0) {
+                    const parts = record.date.split('/');
+                    const date = new Date(parts[0], parts[1]-1, parts[2]);
+                    morningData.push({ date, morning, dateStr: record.date });
+                }
+            });
+
+            morningData.sort((a, b) => a.date - b.date);
+            if (morningData.length === 0) return [];
+
+            // 按年月分组
+            const monthMap = new Map(); // key: YYYY/MM
+
+            morningData.forEach(item => {
+                const year = item.date.getFullYear();
+                const month = item.date.getMonth() + 1;
+                const key = `${year}/${month}`;
+
+                if (!monthMap.has(key)) {
+                    monthMap.set(key, { first: null, last: null, firstDate: null, lastDate: null });
+                }
+                const monthObj = monthMap.get(key);
+
+                // 判断是否为当月第一天或最后一天
+                const day = item.date.getDate();
+                // 当月第一天
+                if (day === 1) {
+                    monthObj.first = item.morning;
+                    monthObj.firstDate = item.dateStr;
+                }
+                // 当月最后一天：计算下个月的第0天
+                const lastDayOfMonth = new Date(item.date.getFullYear(), item.date.getMonth() + 1, 0).getDate();
+                if (day === lastDayOfMonth) {
+                    monthObj.last = item.morning;
+                    monthObj.lastDate = item.dateStr;
+                }
+            });
+
+            const months = [];
+            monthMap.forEach((value, key) => {
+                if (value.first !== null && value.last !== null) {
+                    const diff = value.last - value.first;
+                    months.push({
+                        month: key,
+                        diff: diff,
+                        color: diff > 0 ? 'green' : (diff < 0 ? 'red' : 'black')
+                    });
+                } else {
+                    months.push({
+                        month: key,
+                        diff: null,
+                        color: 'black'
+                    });
+                }
+            });
+
+            // 按年月降序
+            months.sort((a, b) => b.month.localeCompare(a.month));
+            return months;
+        }
+
+        // 渲染每周变化表格
+        function renderWeeklyTable() {
+            const tbody = document.getElementById('weeklyTable');
+            tbody.innerHTML = '';
+            const weeks = calculateWeeklyChanges();
+
+            weeks.forEach(week => {
+                let diffDisplay = '-';
+                if (week.diff !== null) {
+                    diffDisplay = week.diff.toFixed(2) + ' kg';
+                }
+                tbody.innerHTML += `
+                    <tr>
+                        <td>第 ${week.weekStart} 周</td>
+                        <td>${week.range}</td>
+                        <td style="color: ${week.color}; font-weight: bold;">${diffDisplay}</td>
+                    </tr>
+                `;
+            });
+        }
+
+        // 渲染每月变化表格
+        function renderMonthlyTable() {
+            const tbody = document.getElementById('monthlyTable');
+            tbody.innerHTML = '';
+            const months = calculateMonthlyChanges();
+
+            months.forEach(month => {
+                let diffDisplay = '-';
+                if (month.diff !== null) {
+                    diffDisplay = month.diff.toFixed(2) + ' kg';
+                }
+                tbody.innerHTML += `
+                    <tr>
+                        <td>${month.month}</td>
+                        <td style="color: ${month.color}; font-weight: bold;">${diffDisplay}</td>
+                    </tr>
+                `;
+            });
+        }
+    </script>
+
+</body>
+</html>
